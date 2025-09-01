@@ -15,8 +15,17 @@ class PricingService
         $product = Product::where('sku', $sku)->firstOrFail();
         $spot = SpotPrice::where('metal', $product->metal)->orderByDesc('as_of')->firstOrFail();
 
-        // Integer money math only
-        $unit = (int) round($spot->price_per_oz_cents * $product->weight_oz + $product->premium_cents);
+        // Integer money math only (no floats):
+        // Convert weight_oz (decimal string) to thousandths of an ounce as integer
+        $weightStr = (string) $product->weight_oz;
+        $parts = explode('.', $weightStr, 2);
+        $intPart = (int) ($parts[0] ?? '0');
+        $fracPart = substr(str_pad($parts[1] ?? '', 3, '0'), 0, 3); // 3 decimal places
+        $milliOz = ($intPart * 1000) + (int) $fracPart; // thousandths of an ounce
+
+        // unit = floor(spot_cents * milli_oz / 1000) + premium_cents
+        $unitFromSpot = intdiv($spot->price_per_oz_cents * $milliOz, 1000);
+        $unit = $unitFromSpot + (int) $product->premium_cents;
 
         $q = PriceQuote::create([
             'user_id' => 1, // seeded test user

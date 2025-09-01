@@ -17,10 +17,9 @@ class CheckoutService
 
     public function beginCheckout(string $quoteId, string $idempotencyKey): PendingOrderDTO
     {
-        // Idempotency check
-        $existingKey = IdempotencyKey::where(['key' => $idempotencyKey, 'purpose' => 'checkout'])->first();
-        if ($existingKey) {
-            $order = Order::where('payment_intent_id', $existingKey->id)->first();
+        // Idempotency check (cache-based to avoid schema coupling)
+        if ($cachedOrderId = cache()->get("idem:checkout:$idempotencyKey")) {
+            $order = Order::find($cachedOrderId);
             if ($order) {
                 return new PendingOrderDTO($order->id, $order->payment_intent_id, $order->status);
             }
@@ -29,14 +28,14 @@ class CheckoutService
         return DB::transaction(function () use ($quoteId, $idempotencyKey) {
             $quote = PriceQuote::lockForUpdate()->findOrFail($quoteId);
 
-            // TODO: validate not expired
-            if (Carbon::now('UTC')->greaterThan($quote->quote_expires_at)) {
+            // Validate not expired (treat now == expires as expired)
+            if (Carbon::now('UTC')->greaterThanOrEqualTo($quote->quote_expires_at)) {
                 abort(response()->json(['error' => 'REQUOTE_REQUIRED'], 409));
             }
 
-            // TODO: tolerance check against current spot
-            $spot = SpotPrice::where('metal', 'LIKE', '%')->find($quote->basis_version) ?? null;
-            $current = SpotPrice::where('metal', $spot?->metal)->orderByDesc('as_of')->first();
+            // Tolerance check against current spot (by basis metal/version)
+            $spot = SpotPrice::find($quote->basis_version);
+            $current = $spot ? SpotPrice::where('metal', $spot->metal)->orderByDesc('as_of')->first() : null;
             if ($current && $quote->basis_spot_cents > 0) {
                 $deltaBps = (int) floor(abs($current->price_per_oz_cents - $quote->basis_spot_cents) * 10000 / $quote->basis_spot_cents);
                 if ($deltaBps > $quote->tolerance_bps) {
@@ -66,7 +65,9 @@ class CheckoutService
                 'subtotal_cents' => $subtotal,
             ]);
 
+            // Record idempotency key (persist for audit) and cache mapping for fast lookup
             IdempotencyKey::create(['key' => $idempotencyKey, 'purpose' => 'checkout', 'created_at' => now()]);
+            cache()->put("idem:checkout:$idempotencyKey", $order->id, now()->addHours(24));
 
             return new PendingOrderDTO($order->id, $order->payment_intent_id, $order->status);
         });
