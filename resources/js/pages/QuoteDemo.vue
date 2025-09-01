@@ -7,7 +7,7 @@ const quote = ref(null);
 const status = ref('');
 const error = ref('');
 const loading = ref(false);
-let timer = null as ReturnType<typeof setInterval> | null;
+let timer = null;
 
 const expiresAt = computed(() => (quote.value ? new Date(quote.value.quote_expires_at) : null));
 const remainingMs = ref(0);
@@ -49,7 +49,7 @@ async function checkout() {
             OUT_OF_STOCK: 'This item just sold out at our fulfillment partner. Try a smaller quantity or another product.',
             invalid_signature: 'We couldn’t confirm payment with the provider. Please retry.',
             unknown_intent: 'We couldn’t confirm payment with the provider. Please retry.',
-        } as Record<string, string>;
+        };
         error.value = map[j.error] || 'Something went wrong. Please try again.';
     }
     loading.value = false;
