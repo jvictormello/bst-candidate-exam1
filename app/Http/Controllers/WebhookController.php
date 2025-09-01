@@ -13,6 +13,7 @@ class WebhookController extends Controller
         $payload = $request->getContent();
         $sig = $request->header('X-Signature', '');
         if (! $verifier->verify(env('PAYMENT_WEBHOOK_SECRET'), $payload, $sig)) {
+            info('webhook.invalid_signature');
             return response()->json(['error' => 'invalid_signature'], 400);
         }
         $data = $request->json()->all();
@@ -20,12 +21,15 @@ class WebhookController extends Controller
         $event = $data['event'] ?? '';
         $order = Order::where('payment_intent_id', $intent)->first();
         if (! $order) {
+            info('webhook.unknown_intent', ['intent' => $intent]);
             return response()->json(['error' => 'unknown_intent'], 400);
         }
         if ($event === 'payment_authorized') {
             $order->update(['status' => 'authorized']);
+            info('webhook.payment_authorized', ['order_id' => $order->id]);
         } elseif ($event === 'payment_captured' && $order->status === 'authorized') {
             $order->update(['status' => 'captured']);
+            info('webhook.payment_captured', ['order_id' => $order->id]);
         }
 
         return response()->json(['ok' => true]);
